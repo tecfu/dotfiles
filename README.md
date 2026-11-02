@@ -69,7 +69,7 @@ Pin policy: the parent repo records exact submodule commits. Prefer committing a
 |-----------|------------------|--------|
 | Terminal (bash, Alacritty, Kitty, tmux, …) | [`.terminal`](https://github.com/tecfu/.terminal) | vi-mode, git prompt, bashmarks, fonts |
 | Vim / Neovim | [`.vim`](https://github.com/tecfu/.vim) | Cross-platform; some tweaks may be needed on macOS/Windows |
-| X11 key remaps | [`x11-config`](https://github.com/tecfu/x11-config) | Browser C-j/C-k, Caps→Esc via xremap/sxhkd |
+| X11 key remaps & display scaling | [`x11-config`](https://github.com/tecfu/x11-config) | Browser C-j/C-k, Caps→Esc via xremap/sxhkd; denser desktop on the low-DPI external monitor |
 | Keyboard shortcuts | `keyboard-shortcuts/` | Portable TSV; XFCE + KDE + GNOME (sxhkd for app launches on KDE) |
 | XFCE panel/themes | [`.xfce`](https://github.com/tecfu/.xfce) | Optional; not auto-run by INSTALL.sh |
 | IdeaVim | `.ideavimrc` | Symlinked into `$HOME` |
@@ -85,6 +85,11 @@ Sets bash to vi editing mode. Background reading:
 ### X11 config
 
 Remaps keys that browsers do not expose (e.g. `<C-j>`, `<C-k>`). See the submodule README for xremap vs xmodmap vs sxhkd.
+
+Also ships `scale-external-monitor` + an autostart entry that gives the low-DPI
+external monitor a denser desktop on a mixed-DPI extended display (X11 has one
+`Xft.dpi` for every output). Rationale, numbers and both alternatives are in the
+submodule README under "Display scaling".
 
 ### Keyboard shortcuts (XFCE ↔ KDE)
 
