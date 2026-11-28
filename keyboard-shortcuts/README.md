@@ -131,8 +131,13 @@ encrypted file, this browser profile uses `--password-store=basic`, ssh keys liv
 costs nothing but a journal line per launch (`Spawn.ChildExited`), which is the intended
 steady state, not a fault.
 
-`gnome-keyring.sh` classifies a box by measurement rather than by policy, so it will not
-touch a keyring that answers:
+Exposure is decided by *the asker being present*, not by the package: a box counts as
+reachable when this session is GNOME **or** `gsd-media-keys` is running. A machine with
+gnome-session installed that you use from XFCE has the binaries and no asker, so it is
+`not-applicable` — and an answer that arrives fast but is not the `a{ss}` dict
+`GetEnvironment` returns is reported as `deaf` rather than waved through as `healthy`.
+`gnome-keyring.sh` classifies by measurement rather than by policy, so it will not touch a
+keyring that answers:
 
 | mode | what it does |
 |------|--------------|
