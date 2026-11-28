@@ -38,7 +38,7 @@ run() {
   set +e
   env HOME="$home" XDG_CURRENT_DESKTOP=GNOME WAYLAND_DISPLAY= DISPLAY=:0 \
       KEYRING_PROBE_CMD="printf '%s\n' '$probe'" \
-      KEYRING_SYSTEMCTL="true" \
+      KEYRING_SYSTEMCTL="true" KEYRING_GSD_RUNNING=1 \
       bash "$SCRIPT" "$@" >"$T/out" 2>&1 || rc=$?
   set -e
   echo "$rc" > "$T/rc"
@@ -102,18 +102,28 @@ run "$T/none" "$NO_PKG" --check
 ck "no package is not-applicable" grep -q 'not-applicable' "$T/out"
 ck "no package exits green"     test "$(cat "$T/rc")" = 0
 set +e
-env HOME="$T/none" XDG_CURRENT_DESKTOP=XFCE KEYRING_PROBE_CMD="printf 'x\n'" \
-    KEYRING_SYSTEMCTL=true bash "$SCRIPT" --check > "$T/out" 2>&1
-rc=$?
+env HOME="$T/none" XDG_CURRENT_DESKTOP=XFCE KEYRING_GSD_RUNNING=0 \
+    KEYRING_PROBE_CMD="printf 'x\n'" KEYRING_SYSTEMCTL=true \
+    bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
 ck "non-GNOME DE is not-applicable" grep -q 'not-applicable' "$T/out"
 ck "non-GNOME DE exits green"       test "$rc" = 0
+# GNOME installed but the asker not running (a GNOME box used from XFCE/KDE) is also
+# unexposed: the stall lives in gsd's launch path, so the process, not the package, is
+# the precondition.
+set +e
+env HOME="$A" XDG_CURRENT_DESKTOP=GNOME KEYRING_GSD_RUNNING=0 \
+    KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true \
+    bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
+set -e
+ck "GNOME without a running gsd is unexposed" grep -q 'not running' "$T/out"
+ck "and it exits green"                     test "$rc" = 0
 # The inverse, which is the case an ssh probe into a desktop box hits: XDG_CURRENT_DESKTOP
 # is unset there, so the DE test must not be the only gate - gsd-media-keys must also be
 # missing before the box is called unexposed. Where gsd exists, keep measuring.
 printf '#!/bin/sh\nexit 0\n' > "$T/fake-gsd"; chmod +x "$T/fake-gsd"
 set +e
-env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_PATH="$T/fake-gsd" \
+env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=1 KEYRING_GSD_PATH="$T/fake-gsd" \
     KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true \
     bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
@@ -121,11 +131,20 @@ ck "ssh into a gnome box still classifies" grep -q 'disabled-ok' "$T/out"
 ck "it measured, not short-circuited on DE" test "$(grep -c 'probe 0 ms' "$T/out")" = 0
 ck "and exits green"                        test "$rc" = 0
 set +e
-env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_PATH="$T/nonexistent" \
-    KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
+env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=0 KEYRING_GSD_PATH="$T/nonexistent" \
+    KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
 ck "no gsd + no DE is genuinely unexposed" grep -q 'not-applicable' "$T/out"
 ck "unexposed exits green"                test "$rc" = 0
+
+echo "== 5b. a fast but unparseable answer is deaf, not healthy =="
+set +e
+env HOME="$A" XDG_CURRENT_DESKTOP=GNOME KEYRING_GSD_RUNNING=1 \
+    KEYRING_PROBE_CMD="printf 'garbage-from-a-tool-we-do-not-know\n'" KEYRING_SYSTEMCTL=true \
+    bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
+set -e
+ck "unparseable is not called healthy" lacks grep -q 'healthy' "$T/out"
+ck "unparseable is reported nonzero"   test "$rc" != 0
 
 echo "== 6. an unexplained stall is reported, never papered over =="
 C="$T/deaf"; mkdir -p "$C"

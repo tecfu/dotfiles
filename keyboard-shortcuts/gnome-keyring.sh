@@ -79,10 +79,27 @@ classify() {
   # An unset XDG_CURRENT_DESKTOP is not evidence of "not GNOME" - it is what an ssh
   # session into a GNOME desktop box looks like. Ask for the asker instead: the stall
   # needs gsd-media-keys to exist and a user bus to call on.
-  # KEYRING_GSD_PATH is the harness seam for "this box has the asker".
+  # The stall needs the asker. A GNOME *installation* is not enough - a box that runs
+  # XFCE with gnome-session packages present has the binary and no gsd in the session -
+  # and an unset XDG_CURRENT_DESKTOP is not evidence of "not GNOME" either, because that
+  # is what an ssh session into a desktop box looks like. So: this session is GNOME, or
+  # gsd-media-keys is actually running. KEYRING_GSD_PATH / KEYRING_GSD_RUNNING are the
+  # harness seams.
   local gsd=${KEYRING_GSD_PATH:-/usr/libexec/gsd-media-keys}
-  if [ "$(detect_de)" != "gnome" ] && [ ! -x "$gsd" ]; then
-    WHY="no gsd-media-keys here (desktop is $(detect_de)), so nothing stalls on app launch"
+  local gsd_running=${KEYRING_GSD_RUNNING:-}
+  if [ -z "$gsd_running" ]; then
+    if pgrep -x gsd-media-keys >/dev/null 2>&1 || pgrep -f gnome-settings-daemon >/dev/null 2>&1; then
+      gsd_running=1
+    else
+      gsd_running=0
+    fi
+  fi
+  if [ "$(detect_de)" != "gnome" ] && [ "$gsd_running" != 1 ]; then
+    WHY="no gsd-media-keys in this session (desktop is $(detect_de)), so nothing stalls on app launch"
+    return 0
+  fi
+  if [ "$gsd_running" != 1 ] && [ ! -x "$gsd" ]; then
+    WHY="GNOME reported but gsd-media-keys not running; nothing asks the keyring"
     return 0
   fi
   if [ -z "${KEYRING_PROBE_CMD:-}" ] && ! command -v busctl >/dev/null 2>&1; then
@@ -118,8 +135,11 @@ classify() {
         STATE=deaf; WHY="activation stalls with no /bin/true shadow to blame"
       fi ;;
     *)
+      # A successful GetEnvironment always answers "a{ss} ..."; anything else that came
+      # back fast is not a verdict we can trust, so say so instead of claiming healthy.
       if [ "$PROBE_MS" -gt 1000 ]; then STATE=deaf; WHY="activation took ${PROBE_MS} ms"
-      else STATE=healthy; WHY="answered in ${PROBE_MS} ms"; fi ;;
+      elif printf '%s' "$PROBE_OUT" | grep -q "^a{ss"; then STATE=healthy; WHY="answered in ${PROBE_MS} ms"
+      else STATE=deaf; WHY="probe returned something unclassifiable"; fi ;;
   esac
 }
 
