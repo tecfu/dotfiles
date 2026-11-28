@@ -60,6 +60,9 @@ Edit `shortcuts.conf` (or maintain a private copy) for machine-specific paths su
 * **App shortcuts** use media-keys custom keybindings (`gsettings`); no sxhkd.
   A built-in `terminal` binding claiming the same accelerator (Ubuntu binds
   Ctrl+Alt+T to gnome-terminal) is released so the custom binding works.
+  On a GNOME box whose keyring was disabled, the launch path also has to clear
+  gnome-keyring's D-Bus activation — see [`gnome-keyring.sh`](gnome-keyring.sh)
+  below, because a `/bin/true` shadow there costs every binding 25 seconds.
 * Bindings apply live via dconf; log out/in only if one didn't take.
 
 ## Dependencies
@@ -68,4 +71,37 @@ Edit `shortcuts.conf` (or maintain a private copy) for machine-specific paths su
 |------|--------------------------------------------|
 | XFCE | `xfconf-query` (package `xfconf`)          |
 | KDE  | `sxhkd` for app launches; coreutils for KWin edits |
-| GNOME | `gsettings` (always present); `wmctrl`, `xdotool`, `x11-xserver-utils` for the tiling layer (X11 only) |
+| GNOME | `gsettings` (always present); `wmctrl`, `xdotool`, `x11-xserver-utils` for the tiling layer (X11 only); `busctl` (systemd) for the keyring check |
+
+## A keyring shadow can make every binding take 25 seconds
+
+`gnome-settings-daemon` asks `org.gnome.keyring` for the session environment **before
+every app launch** — so it sits on the critical path of the `app` bindings above. On
+boxes where gnome-keyring was disabled by a D-Bus activation shadow (GDM autologin
+cannot unlock `login.keyring`, so the daemon only ever serves a locked collection that
+prompts), that shadow must exit **nonzero**:
+
+```
+~/.local/share/dbus-1/services/org.gnome.keyring.service    ->  Exec=/bin/false
+```
+
+A child that exits `0` without claiming the name leaves dbus unable to report the
+failure, and each caller waits out its own timeout instead — measured on the desktop
+box at **25.03 s** per launch, which is GDBus' default timeout, with the keypress and
+the `StartTransientUnit` for `app-gnome-alacritty-*.scope` 25 s apart in the bus trace.
+Same probe, four `Exec=` values: `/bin/true` 25 035 ms, `/bin/false` 6-9 ms, missing
+binary 7 ms, and the packaged daemon 17 ms (that one *works*, and re-arms the prompt).
+
+`gnome-keyring.sh` classifies a box by measurement rather than by policy, so it will not
+touch a keyring that answers:
+
+| mode | what it does |
+|------|--------------|
+| `--check` | read-only: `not-applicable` / `healthy` / `disabled-ok` / `shadow-hangs` / `deaf`, plus the probe time. Wired into `scripts/doctor.sh` |
+| (apply) | only fixes `shadow-hangs`: rewrites the four shadows to `/bin/false`, masks the two user units, hides the three autostart entries. Called at the end of `install_gnome` |
+| `--disable` | opt in to the whole switch set on a box that never had it |
+
+`/etc/pam.d` is root's and is only ever *reported*, with the one-line fix. And note the
+one delay this cannot undo: a stuck activation for a name is reaped only after dbus'
+`service_start_timeout` (120 s), so calls that land during that window still time out —
+re-check after two minutes, no re-login needed.

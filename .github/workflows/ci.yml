@@ -55,6 +55,7 @@ jobs:
             scripts/test-volta-root-share.sh \
             keyboard-shortcuts/install.sh \
             keyboard-shortcuts/export.sh \
+            keyboard-shortcuts/gnome-keyring.sh \
             keyboard-shortcuts/dotfiles-tile
 
       - name: INSTALL.sh --help
@@ -96,6 +97,16 @@ jobs:
           # reaches root's PATH, which is the volta-shim fork-loop regression gate.
           ./scripts/test-volta-root-share.sh | tee /tmp/volta-root-share.log
           grep -q "failed 0" /tmp/volta-root-share.log
+
+      - name: gnome-keyring classifier (sandboxed, canned probes)
+        run: |
+          set -euo pipefail
+          chmod +x keyboard-shortcuts/gnome-keyring.sh keyboard-shortcuts/test-gnome-keyring.sh
+          # Runs against a temp HOME with a faked probe and a no-op systemctl, so it can
+          # reproduce the 25 s stall classification on a headless runner. The gate that
+          # matters: a box whose keyring answers must be reported healthy and left alone.
+          ./keyboard-shortcuts/test-gnome-keyring.sh | tee /tmp/gnome-keyring.log
+          grep -q "failed 0" /tmp/gnome-keyring.log
 
       - name: Reject unknown installer flags
         run: |

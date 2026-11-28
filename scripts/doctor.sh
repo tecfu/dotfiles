@@ -118,6 +118,26 @@ else
 fi
 
 echo ""
+echo "---- desktop integration ----"
+# keyboard-shortcuts/gnome-keyring.sh --check classifies by measurement, so boxes with no
+# GNOME session, no user bus, or no gnome-keyring package report "not-applicable" and are
+# left alone; a /bin/true activation shadow (which costs every app launch the full D-Bus
+# timeout - 25 s on the autologin desktop box) reports DRIFT with the fix line.
+if krg_out="$(bash "$ROOT/keyboard-shortcuts/gnome-keyring.sh" --check 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"; then
+  ok "$(head -1 <<<"$krg_out")"
+else
+  while IFS= read -r line; do
+    case "$line" in
+      DRIFT*)
+        if [ "$CI_MODE" = "1" ]; then warn "${line#DRIFT }"; else bad "${line#DRIFT }"; fi ;;
+      ERROR*)
+        if [ "$CI_MODE" = "1" ]; then warn "$line"; else bad "$line"; fi ;;
+      "      "*) echo "       $line" ;;
+    esac
+  done <<<"$krg_out"
+fi
+
+echo ""
 echo "---- submodules ----"
 for path in x11-config .terminal .vim; do
   if [ -d "$ROOT/$path" ] && [ -n "$(ls -A "$ROOT/$path" 2>/dev/null || true)" ]; then

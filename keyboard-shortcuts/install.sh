@@ -394,6 +394,11 @@ install_gnome() {
     gsettings set $SCHEMA custom-keybindings "[${list%, }]"
   fi
 
+  # gnome-keyring sits on this path: media-keys asks it for the launch environment
+  # before every app binding above. No-op unless a shadow's exit code makes that ask
+  # stall; see gnome-keyring.sh.
+  bash "$DIR/gnome-keyring.sh" || true
+
   echo "NOTE: GNOME applies these live; log out/in only if one didn't take effect."
 }
 
