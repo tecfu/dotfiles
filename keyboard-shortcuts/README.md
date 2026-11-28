@@ -92,6 +92,45 @@ the `StartTransientUnit` for `app-gnome-alacritty-*.scope` 25 s apart in the bus
 Same probe, four `Exec=` values: `/bin/true` 25 035 ms, `/bin/false` 6-9 ms, missing
 binary 7 ms, and the packaged daemon 17 ms (that one *works*, and re-arms the prompt).
 
+### The full switch set (for the box that needs it)
+
+GDM `AutomaticLogin` never hands PAM a password, so `pam_gnome_keyring.so` cannot derive
+the key for `~/.local/share/keyrings/login.keyring`. The journal says
+`gkr-pam: no password is available for user` at every boot, the daemon starts anyway, and
+the collection stays locked for the session — so any Secret Service read becomes a GUI
+prompt. Disabling it takes four switches; the first is the load-bearing one:
+
+1. `systemctl --user mask gnome-keyring-daemon.service gnome-keyring-daemon.socket`.
+   Both are `WantedBy=graphical-session-pre.target` (socket: `sockets.target`), so they
+   start on their own and **a `kill` is always undone** — by the socket on the next
+   connection, or by D-Bus activation on the next `org.freedesktop.secrets` request. A
+   text audit misses it too: `list-unit-files` greps empty unless it runs on the *user* bus.
+2. Comment both `pam_gnome_keyring.so` lines in `/etc/pam.d/gdm-autologin` **and**
+   `gdm-password` — root's files, so `gnome-keyring.sh` only prints the command.
+3. The four D-Bus shadows, each `Exec=/bin/false` (the script writes these).
+4. `~/.config/autostart/gnome-keyring-{secrets,ssh,pkcs11}.desktop` with `Hidden=true`
+   (the script's `autostart_hide` does this from the packaged entries).
+
+Two things that are easy to get wrong from the other direction:
+
+* **Never `apt remove gnome-keyring`:** `ubuntu-desktop-minimal`, `ubuntu-desktop`,
+  `gnome-session` and `gvfs-backends` depend on it, so it takes the desktop with it.
+* **`gcr-ssh-agent` is a different unit — leave it running.** gnome-keyring's own ssh
+  component held 0 identities (a locked keyring stores nothing) while gcr's agent held the
+  box's real keys. `SSH_AUTH_SOCK` used to come from gkr-pam and is now unset, so `ssh`
+  falls back to identity files — which is what it effectively did before. Don't repoint it
+  at `%t/gcr/ssh` casually: an agent's keys are offered *before* identity files, so a clone
+  could authenticate as a different key than it used to.
+
+Verify it stayed disabled: `systemctl --user is-enabled gnome-keyring-daemon.socket` →
+`masked`, `org.freedesktop.secrets` absent from `busctl --user list`, and
+`bash keyboard-shortcuts/gnome-keyring.sh --check` → `disabled-ok` with a single-digit
+probe. Nothing on the fleet consumes the Secret Service — pi keeps OAuth in an
+encrypted file, this browser profile uses `--password-store=basic`, ssh keys live in
+`gcr-ssh-agent`, and `gh` keeps its token in `~/.config/gh/hosts.yml` — so a fast failure
+costs nothing but a journal line per launch (`Spawn.ChildExited`), which is the intended
+steady state, not a fault.
+
 `gnome-keyring.sh` classifies a box by measurement rather than by policy, so it will not
 touch a keyring that answers:
 
