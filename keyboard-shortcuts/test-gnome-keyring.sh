@@ -108,22 +108,28 @@ env HOME="$T/none" XDG_CURRENT_DESKTOP=XFCE KEYRING_GSD_RUNNING=0 \
 set -e
 ck "non-GNOME DE is not-applicable" grep -q 'not-applicable' "$T/out"
 ck "non-GNOME DE exits green"       test "$rc" = 0
-# GNOME installed but the asker not running (a GNOME box used from XFCE/KDE) is also
-# unexposed: the stall lives in gsd's launch path, so the process, not the package, is
-# the precondition.
+# Two directions of the exposure rule, both pinned with KEYRING_GSD_RUNNING so neither
+# host's process table can decide them. A GNOME *session* measures even while gsd is
+# stopped, because the shadow files are what the next login hits; another DE does not.
 set +e
 env HOME="$A" XDG_CURRENT_DESKTOP=GNOME KEYRING_GSD_RUNNING=0 \
     KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true \
     bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
-ck "GNOME without a running gsd is unexposed" grep -q 'not running' "$T/out"
-ck "and it exits green"                     test "$rc" = 0
+ck "a GNOME session measures even idle" grep -q 'disabled-ok' "$T/out"
+ck "and it exits green"                test "$rc" = 0
+set +e
+env HOME="$A" XDG_CURRENT_DESKTOP=XFCE KEYRING_GSD_RUNNING=0 \
+    KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true \
+    bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
+set -e
+ck "gnome packages under another DE is unexposed" grep -q 'not-applicable' "$T/out"
+ck "unexposed exits green"                        test "$rc" = 0
 # The inverse, which is the case an ssh probe into a desktop box hits: XDG_CURRENT_DESKTOP
 # is unset there, so the DE test must not be the only gate - gsd-media-keys must also be
 # missing before the box is called unexposed. Where gsd exists, keep measuring.
-printf '#!/bin/sh\nexit 0\n' > "$T/fake-gsd"; chmod +x "$T/fake-gsd"
 set +e
-env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=1 KEYRING_GSD_PATH="$T/fake-gsd" \
+env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=1 \
     KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true \
     bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
@@ -131,7 +137,7 @@ ck "ssh into a gnome box still classifies" grep -q 'disabled-ok' "$T/out"
 ck "it measured, not short-circuited on DE" test "$(grep -c 'probe 0 ms' "$T/out")" = 0
 ck "and exits green"                        test "$rc" = 0
 set +e
-env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=0 KEYRING_GSD_PATH="$T/nonexistent" \
+env HOME="$A" XDG_CURRENT_DESKTOP= KEYRING_GSD_RUNNING=0 \
     KEYRING_PROBE_CMD="printf '%s\n' '$FALSE_EXIT'" KEYRING_SYSTEMCTL=true bash "$SCRIPT" --check > "$T/out" 2>&1; rc=$?
 set -e
 ck "no gsd + no DE is genuinely unexposed" grep -q 'not-applicable' "$T/out"

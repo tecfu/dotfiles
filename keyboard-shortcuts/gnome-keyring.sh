@@ -76,16 +76,12 @@ classify() {
   # The DE test is the only precondition; everything else is decided by measuring, because
   # "is this box affected" has three honest answers (live daemon / no package / shadowed)
   # and only the third needs a fix.
-  # An unset XDG_CURRENT_DESKTOP is not evidence of "not GNOME" - it is what an ssh
-  # session into a GNOME desktop box looks like. Ask for the asker instead: the stall
-  # needs gsd-media-keys to exist and a user bus to call on.
-  # The stall needs the asker. A GNOME *installation* is not enough - a box that runs
-  # XFCE with gnome-session packages present has the binary and no gsd in the session -
-  # and an unset XDG_CURRENT_DESKTOP is not evidence of "not GNOME" either, because that
-  # is what an ssh session into a desktop box looks like. So: this session is GNOME, or
-  # gsd-media-keys is actually running. KEYRING_GSD_PATH / KEYRING_GSD_RUNNING are the
-  # harness seams.
-  local gsd=${KEYRING_GSD_PATH:-/usr/libexec/gsd-media-keys}
+  # Exposure is decided by the asker, in two independent ways: this session IS GNOME
+  # (then the next login runs gsd, so the shadow files matter now), or gsd-media-keys is
+  # running right now - which is how an ssh session into a desktop box still measures,
+  # since an unset XDG_CURRENT_DESKTOP is not evidence of "not GNOME". A machine with
+  # gnome-session installed that you use from another DE is neither: binaries, no asker.
+  # KEYRING_GSD_RUNNING is the harness seam that pins "is it running".
   local gsd_running=${KEYRING_GSD_RUNNING:-}
   if [ -z "$gsd_running" ]; then
     if pgrep -x gsd-media-keys >/dev/null 2>&1 || pgrep -f gnome-settings-daemon >/dev/null 2>&1; then
@@ -94,12 +90,12 @@ classify() {
       gsd_running=0
     fi
   fi
+  # Two independent ways this box can be reached by the stall: the session IS GNOME (then
+  # gsd will run for the next login and the shadow files matter now), or gsd-media-keys is
+  # running right now (which is how an ssh session into a desktop box still measures).
+  # Packages installed but a different DE in use is neither: no asker, so unexposed.
   if [ "$(detect_de)" != "gnome" ] && [ "$gsd_running" != 1 ]; then
     WHY="no gsd-media-keys in this session (desktop is $(detect_de)), so nothing stalls on app launch"
-    return 0
-  fi
-  if [ "$gsd_running" != 1 ] && [ ! -x "$gsd" ]; then
-    WHY="GNOME reported but gsd-media-keys not running; nothing asks the keyring"
     return 0
   fi
   if [ -z "${KEYRING_PROBE_CMD:-}" ] && ! command -v busctl >/dev/null 2>&1; then
