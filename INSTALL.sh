@@ -336,8 +336,14 @@ WRAPPER
   #   sha256sum /tmp/nvim.tar.gz > /opt/nvim-$V/SHA256SUMS.txt
   # then re-run this installer (or re-generate the wrapper) so exec_bin retakes.
   root_tool_bin() {
-    local name="$1" cand
-    cand="$(ls -1d "/opt/${name}-v"*/bin/"$name" 2>/dev/null | sort -V | tail -n1)"
+    local name="$1" cand=""
+    local -a found=(/opt/"$name"-v*/bin/"$name")
+    # An unmatched glob stays literal, so the -e test is what makes "no upstream
+    # release installed" mean it; a shell glob also avoids the `ls` parse problem
+    # SC2012 describes, and the version sort still runs on the paths themselves.
+    if [ -e "${found[0]}" ]; then
+      cand="$(printf '%s\n' "${found[@]}" | sort -V | tail -n1)"
+    fi
     if [ -n "$cand" ] && [ -x "$cand" ]; then printf '%s' "$cand"; else printf '/usr/bin/%s' "$name"; fi
   }
   if [ "$(command -v vim 2>/dev/null)" = "/usr/bin/vim" ]; then
