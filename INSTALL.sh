@@ -168,7 +168,7 @@ done
 if [ "$SKIP_VOLTA" = "0" ]; then
   if ! command -v volta >/dev/null 2>&1; then
     if [ "$DRY_RUN" = "1" ]; then
-      echo "DRY  would install Volta and node@latest"
+      echo "DRY  would install Volta and node@lts"
     else
       apt_install curl || true
       echo "Installing volta (node version manager)..."
@@ -177,7 +177,20 @@ if [ "$SKIP_VOLTA" = "0" ]; then
     fi
   fi
   if command -v volta >/dev/null 2>&1 && [ "$DRY_RUN" = "0" ]; then
-    volta install node@latest
+    # node@lts, not node@latest: Volta resolves `latest` to the first row of
+    # nodejs.org/dist/index.json, which can be a prerelease (Node 27 alphas sat
+    # above stable 26 on that index). The `lts` alias filters on the lts field
+    # and tracks the stable LTS line.
+    volta install node@lts
+    NODE_BIN="$(volta which node)"
+    NODE_VERSION="$("$NODE_BIN" -v)"
+    case "$NODE_VERSION" in
+      *-*)
+        install_error "volta installed a pre-release Node ($NODE_VERSION from $NODE_BIN); refusing to leave it as default"
+        exit 1
+        ;;
+    esac
+    echo "OK   node $NODE_VERSION (LTS)"
   fi
 else
   install_skip "Volta/Node (--skip-volta)"
@@ -248,7 +261,7 @@ elif command -v volta >/dev/null 2>&1; then
 # /root/.pi snapshot (or write root-owned files into the user's home/volta).
 VH="__VOLTA_HOME__"
 PI_BUNDLE="$VH/tools/image/packages/@earendil-works/pi-coding-agent/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-NODE="$(ls -1d "$VH"/tools/image/node/*/bin/node 2>/dev/null | sort -V | tail -n1)"
+NODE="$(ls -1d "$VH"/tools/image/node/*/bin/node 2>/dev/null | grep -Ev '/node/[^/]*-' | sort -V | tail -n1)"
 [ -f "$PI_BUNDLE" ] && [ -x "$NODE" ] || { echo "pi not installed for '__USER__'; run dotfiles INSTALL.sh as __USER__" >&2; exit 127; }
 # Spawned tools (npm, git) must resolve: prepend the real node/npm bin dir
 # (not Volta shims — those resolve against the invoking user's VOLTA_HOME).

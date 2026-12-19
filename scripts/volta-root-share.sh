@@ -124,8 +124,10 @@ if [ -d @@FARM_HOME@@ ]; then
   if [ -n "$_volta_home" ]; then
     VOLTA_HOME="$_volta_home"
     export VOLTA_HOME
-    # The pinned node binary (real ELF) — resolves before any shim.
-    _volta_node=$(ls -1d "$VOLTA_HOME"/tools/image/node/*/bin 2>/dev/null | sort -V | tail -n1)
+    # The pinned node binary (real ELF) — resolves before any shim. Skip
+    # prerelease directories (e.g. 27.0.0-alpha.0.4.0): version sorting would
+    # otherwise rank an alpha above stable 26.x.
+    _volta_node=$(ls -1d "$VOLTA_HOME"/tools/image/node/*/bin 2>/dev/null | grep -Ev '/node/[^/]*-' | sort -V | tail -n1 || true)
     if [ -n "$_volta_node" ]; then
       case ":$PATH:" in *":$_volta_node:"*) ;; *) PATH="$_volta_node:$PATH" ;; esac
     fi
