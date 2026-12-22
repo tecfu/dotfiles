@@ -15,6 +15,7 @@ Options:
   --keyboard-shortcuts   Also apply keyboard shortcuts (XFCE + KDE + GNOME)
   --dry-run              Print actions without changing the system
   --skip-volta           Do not install or update Volta / Node
+  --update-deps          Upgrade Volta/Node and pi even if already installed
   --help                 Show this help and exit
 
 Environment:
@@ -26,6 +27,7 @@ DRY_RUN=0
 IGNORE_MISSING_DEPS=0
 KEYBOARD_SHORTCUTS=0
 SKIP_VOLTA=0
+UPDATE_DEPS=0
 
 for ARG in "$@"; do
   case "$ARG" in
@@ -34,6 +36,7 @@ for ARG in "$@"; do
     --keyboard-shortcuts) KEYBOARD_SHORTCUTS=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --skip-volta) SKIP_VOLTA=1 ;;
+    --update-deps) UPDATE_DEPS=1 ;;
     *)
       echo "Unknown option: $ARG" >&2
       usage >&2
@@ -165,6 +168,21 @@ done
 # ---------------------------------------------------------------------------
 # Volta (optional)
 # ---------------------------------------------------------------------------
+volta_has_stable_node() {
+  local node_bin version
+  node_bin="$(volta which node 2>/dev/null || true)"
+  [ -n "$node_bin" ] && [ -x "$node_bin" ] || return 1
+  version="$("$node_bin" -v 2>/dev/null || true)"
+  case "$version" in
+    v[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  case "$version" in
+    *-*) return 1 ;;
+  esac
+  return 0
+}
+
 if [ "$SKIP_VOLTA" = "0" ]; then
   if ! command -v volta >/dev/null 2>&1; then
     if [ "$DRY_RUN" = "1" ]; then
@@ -181,7 +199,16 @@ if [ "$SKIP_VOLTA" = "0" ]; then
     # nodejs.org/dist/index.json, which can be a prerelease (Node 27 alphas sat
     # above stable 26 on that index). The `lts` alias filters on the lts field
     # and tracks the stable LTS line.
-    volta install node@lts
+    #
+    # Re-running INSTALL.sh is not an implicit upgrade: node is installed only
+    # when there is no stable default runtime yet, or when --update-deps asks
+    # for the latest LTS. A pre-release default fails the stable check and is
+    # repaired by the same install.
+    NODE_INSTALLED=0
+    if [ "$UPDATE_DEPS" = "1" ] || ! volta_has_stable_node; then
+      volta install node@lts
+      NODE_INSTALLED=1
+    fi
     NODE_BIN="$(volta which node)"
     NODE_VERSION="$("$NODE_BIN" -v)"
     case "$NODE_VERSION" in
@@ -190,7 +217,11 @@ if [ "$SKIP_VOLTA" = "0" ]; then
         exit 1
         ;;
     esac
-    echo "OK   node $NODE_VERSION (LTS)"
+    if [ "$NODE_INSTALLED" = "1" ]; then
+      echo "OK   node $NODE_VERSION (LTS)"
+    else
+      echo "OK   node $NODE_VERSION already installed (stable; --update-deps to upgrade)"
+    fi
   fi
 else
   install_skip "Volta/Node (--skip-volta)"
@@ -233,12 +264,23 @@ fi
 # Invoke as 'sudo pi' — never 'sudo -E pi' (leaks HOME and env between users).
 # ---------------------------------------------------------------------------
 PI_PKG="@earendil-works/pi-coding-agent"
+PI_BUNDLE="$HOME/.volta/tools/image/packages/$PI_PKG/lib/node_modules/$PI_PKG/dist/bundle/cli.js"
 if [ "$DRY_RUN" = "1" ]; then
-  echo "DRY  would install pi (volta install $PI_PKG) + snapshot wrappers in /usr/local/bin (pi, vim, nvim)"
+  if [ "$UPDATE_DEPS" = "0" ] && [ -f "$PI_BUNDLE" ] && command -v pi >/dev/null 2>&1; then
+    echo "DRY  pi $PI_PKG already installed; would refresh snapshot wrappers (pass --update-deps to upgrade)"
+  else
+    echo "DRY  would install pi (volta install $PI_PKG) + snapshot wrappers in /usr/local/bin (pi, vim, nvim)"
+  fi
 elif command -v volta >/dev/null 2>&1; then
-  volta install "$PI_PKG"
-  apt_install rsync || true
-  PI_BUNDLE="$HOME/.volta/tools/image/packages/$PI_PKG/lib/node_modules/$PI_PKG/dist/bundle/cli.js"
+  # Only install pi when missing, or when --update-deps asks for an upgrade.
+  # Otherwise every dotfiles update forced a network round trip (and an
+  # implicit pi upgrade) even when the runtime was already present.
+  if [ "$UPDATE_DEPS" = "1" ] || [ ! -f "$PI_BUNDLE" ] || ! command -v pi >/dev/null 2>&1; then
+    volta install "$PI_PKG"
+  else
+    echo "OK   pi already installed ($PI_PKG; --update-deps to upgrade)"
+  fi
+  command -v rsync >/dev/null 2>&1 || apt_install rsync || true
   if [ -f "$PI_BUNDLE" ]; then
     # Stage via mktemp: fixed names in world-writable /tmp collide with
     # leftovers from other users and can be pre-created/hijacked.
@@ -300,8 +342,11 @@ exec "$NODE" "$PI_BUNDLE" "$@"
 WRAPPER
     sed -i "s|__VOLTA_HOME__|$HOME/.volta|g; s|__USER__|$USER|g" "$WRAPPER_TMP"
     # Best-effort like apt_install: a sudo failure (no TTY / no NOPASSWD) must
-    # not abort the whole installer under set -e.
-    if sudo install -m 0755 "$WRAPPER_TMP" /usr/local/bin/pi; then
+    # not abort the whole installer under set -e. Skip sudo entirely when the
+    # generated wrapper is byte-identical to the installed one.
+    if cmp -s "$WRAPPER_TMP" /usr/local/bin/pi; then
+      echo "OK   snapshot wrapper /usr/local/bin/pi up to date"
+    elif sudo install -m 0755 "$WRAPPER_TMP" /usr/local/bin/pi; then
       echo "OK   pi installed (volta) + snapshot wrapper /usr/local/bin/pi"
     else
       install_skip "pi snapshot wrapper (sudo install /usr/local/bin/pi failed; re-run with sudo)"
@@ -331,7 +376,9 @@ $snapshot
 fi
 exec $exec_bin "\$@"
 WRAPPER
-    if sudo install -m 0755 "$tmp" "/usr/local/bin/$name"; then
+    if cmp -s "$tmp" "/usr/local/bin/$name"; then
+      echo "OK   snapshot wrapper /usr/local/bin/$name up to date"
+    elif sudo install -m 0755 "$tmp" "/usr/local/bin/$name"; then
       echo "OK   snapshot wrapper /usr/local/bin/$name"
     else
       install_skip "snapshot wrapper $name (sudo install /usr/local/bin/$name failed; re-run with sudo)"

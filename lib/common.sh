@@ -16,13 +16,30 @@ install_skip()  { echo -e "\033[33mSKIP: $*\033[0m"; }
 
 # apt_install PKG... — best-effort apt install (Ubuntu/Debian).
 # Returns 1 without installing if apt-get is unavailable (e.g. macOS).
+# Packages dpkg already reports installed are skipped, so re-running an
+# installer does not invoke apt (and sudo) for dependencies it already has.
 apt_install() {
   if ! command -v apt-get >/dev/null 2>&1; then
     install_skip "apt-get not found; install manually: apt install $*"
     return 1
   fi
-  echo "INFO: sudo apt-get install -y $*"
-  sudo apt-get install -y "$@"
+  local -a missing=()
+  local pkg
+  if command -v dpkg-query >/dev/null 2>&1; then
+    for pkg in "$@"; do
+      if [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)" != "install ok installed" ]; then
+        missing+=("$pkg")
+      fi
+    done
+  else
+    missing=("$@")
+  fi
+  if [ "${#missing[@]}" -eq 0 ]; then
+    echo "OK   apt packages already installed: $*"
+    return 0
+  fi
+  echo "INFO: sudo apt-get install -y ${missing[*]}"
+  sudo apt-get install -y "${missing[@]}"
 }
 
 # require_dep CMD [APT_PKG]

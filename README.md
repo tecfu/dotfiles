@@ -27,6 +27,7 @@ You can clone anywhere; the installer uses its own directory (or `DOTFILES_DIR`)
 | `--ignore-missing-deps` | Skip components whose dependencies are missing |
 | `--keyboard-shortcuts` | Apply portable XFCE/KDE shortcuts from `keyboard-shortcuts/` |
 | `--skip-volta` | Do not install/update Volta or Node |
+| `--update-deps` | Upgrade Volta/Node and pi even if already installed (default: install only when missing) |
 
 Examples:
 
