@@ -107,6 +107,7 @@ declare -A SYMLINKS=(
   ["$DOTFILES_DIR/.ideavimrc"]="$HOME/.ideavimrc"
   ["$DOTFILES_DIR/.terminal"]="$HOME/.terminal"
   ["$DOTFILES_DIR/.vim"]="$HOME/.vim"
+  ["$DOTFILES_DIR/bin/mise-debug"]="$HOME/bin/mise-debug"
   # Deliberately NOT linked: ~/.pi/agent/extensions/footer-pwd-host.ts is a
   # tracked file in the pi-agent-config repo. link_one() moves a non-symlink
   # destination aside to <.saved> before linking, so listing it here replaced
@@ -159,7 +160,7 @@ link_one() {
   ln -sfn "$src" "$dst"
 }
 
-mkdir -p "$HOME/.pi/agent/extensions"
+mkdir -p "$HOME/.pi/agent/extensions" "$HOME/bin"
 
 for src in "${!SYMLINKS[@]}"; do
   link_one "$src" "${SYMLINKS[$src]}"

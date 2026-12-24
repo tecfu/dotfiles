@@ -1,0 +1,157 @@
+#!/bin/sh
+# ~/bin/mise-debug — open Karen with the DevTools protocol listening, for a keyboard shortcut.
+#
+# A shortcut runs with the desktop session's environment, not a login shell: nothing is guaranteed
+# to be on PATH and the working directory is whichever one the session started in. So every path
+# here is absolute, and the launch is a real exec of the electron binary rather than `npm start`
+# (npm would have to resolve from a cwd we do not control).
+#
+# The three states it has to tell apart, because they look identical from the outside:
+#
+#   1. Karen is up and the port answers      -> switch to Karen's workspace, focus it, start
+#                                               nothing. Karen is single-instance, so a second
+#                                               launch would hand its argv to the first one and
+#                                               exit, and the port would stay closed.
+#   2. Karen is up but the port is dead      -> switch to Karen's workspace and focus it, and say
+#                                               the port is dead. A process started without
+#                                               --remote-debugging-port cannot grow one.
+#   3. nothing is running                    -> start it, then wait for the port to actually answer
+#                                               before claiming success.
+#
+# Overridable: MISE_REPO (which checkout to run), MISE_DEBUG_PORT (default 9333, the port
+# package.json's start script uses).
+
+set -u
+
+PORT="${MISE_DEBUG_PORT:-9333}"
+REPO="${MISE_REPO:-$HOME/Documents/GitHub/mise-browser}"
+ELECTRON="$REPO/node_modules/electron/dist/electron"
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/mise-browser/debug-launch.log"
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send -a karen -i karen-browser "Karen" "$1" >/dev/null 2>&1
+    echo "mise-debug: $1" >&2
+}
+
+port_up() {
+    curl -sf -m 1 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1
+}
+
+# main-process pids of this checkout's electron. Identified by the resolved binary, not by a
+# command-line pattern: the shell running this very script has the pattern in its own cmdline, and
+# pgrep -f would match it (a trap that has SIGTERMed the caller's shell in this repo before).
+main_pids() {
+    for pid in $(pgrep -f 'electron/dist/electron' 2>/dev/null); do
+        [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$ELECTRON" ] || continue
+        case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in
+            *--type=*) continue ;;   # zygote, renderer, gpu, utility: not the browser process
+        esac
+        echo "$pid"
+    done
+}
+
+# Switch to Karen's workspace and bring its window to focus. The shortcut means "show me Karen",
+# and Karen may already be open on another workspace: switch the workspace to the window's, never
+# move the window to the workspace the user happens to be looking at.
+#
+# Finding *the* window took three tries, and the two failures are worth keeping in mind:
+#
+#   * by title ("Karen")        - matches a terminal with the repo open; four pi sessions here have
+#                                 "π - mise-browser" in their title bar.
+#   * xdotool search --pid      - returns the pid's untitled helper windows too, and the first one has
+#                                 no _NET_WM_DESKTOP at all.
+#   * xdotool search --class    - claimed the same helper (WM_CLASS "electron"), so the filter did not
+#                                 do what its name suggests either.
+#
+# What does work: wmctrl lists managed toplevels with their pid, and xprop confirms WM_CLASS. The
+# browser window is "karen-browser" (it was "mise-browser" before the rename); its helpers are
+# "electron".
+raise_window() {
+    for pid in $(main_pids); do
+        windows=""
+        if command -v wmctrl >/dev/null 2>&1; then
+            windows=$(wmctrl -lp 2>/dev/null | awk -v p="$pid" '$3 == p { print $1 }')
+        fi
+        if [ -z "$windows" ]; then
+            windows=$(xdotool search --pid "$pid" 2>/dev/null)
+        fi
+        for hex in $windows; do
+            wid=$(printf '%d' "$hex" 2>/dev/null || echo "$hex")
+            class=$(xprop -id "$wid" WM_CLASS 2>/dev/null)
+            case "$class" in
+                *karen-browser*|*Karen-browser*|*mise-browser*) : ;;
+                *) continue ;;
+            esac
+
+            # A sticky window is on every workspace already; only switch for a real one.
+            desk=$(xdotool get_desktop_for_window "$wid" 2>/dev/null | head -1)
+            num=$(xdotool get_num_desktops 2>/dev/null | head -1)
+            case "${desk:-}" in
+                ''|*[!0-9]*) : ;;   # -1 / unmanaged / sticky: leave the current workspace alone
+                *)
+                    if [ -n "${num:-}" ] && [ "$desk" -lt "$num" ]; then
+                        current=$(xdotool get_desktop 2>/dev/null | head -1)
+                        if [ "$desk" != "$current" ]; then
+                            xdotool set_desktop "$desk" 2>/dev/null \
+                                || { command -v wmctrl >/dev/null 2>&1 && wmctrl -s "$desk" 2>/dev/null; } \
+                                || true
+                        fi
+                    fi
+                    ;;
+            esac
+
+            xdotool windowmap "$wid" 2>/dev/null || true
+            xdotool windowraise "$wid" 2>/dev/null || true
+            # No window manager (Xvfb, a bare X session) rejects _NET_ACTIVE_WINDOW; set the input
+            # focus directly instead of failing the whole launch.
+            xdotool windowactivate --sync "$wid" 2>/dev/null && return 0
+            xdotool windowfocus --sync "$wid" 2>/dev/null && return 0
+        done
+    done
+    return 1
+}
+
+if [ ! -x "$ELECTRON" ]; then
+    notify "no electron at $ELECTRON — is MISE_REPO right?"
+    exit 1
+fi
+
+if port_up; then
+    raise_window || true
+    exit 0
+fi
+
+running=$(main_pids | head -1)
+if [ -n "$running" ]; then
+    # Still the thing the user asked for: show the window. The port is the part that cannot be
+    # retrofitted onto a running process, so that is what the message is about.
+    raise_window || true
+    notify "Karen is running (pid $running) but without port $PORT; quit it and press the shortcut again for the debug port."
+    exit 1
+fi
+
+mkdir -p "$(dirname "$LOG")" || exit 1
+cd "$REPO" || { notify "cannot enter $REPO"; exit 1; }
+
+# nohup + & so the shortcut's handler does not own the browser's lifetime: the app must outlive
+# whatever launched it (that is how a hotkey launcher behaves everywhere else).
+nohup "$ELECTRON" . --log-level=3 "--remote-debugging-port=$PORT" >>"$LOG" 2>&1 &
+launch_pid=$!
+
+# Wait for the port to answer rather than for the process to exist: a window on screen with no
+# listening port is exactly the failure this script is meant to prevent.
+tries=0
+while [ "$tries" -lt 100 ]; do
+    if port_up; then
+        exit 0
+    fi
+    if ! kill -0 "$launch_pid" 2>/dev/null; then
+        notify "Karen exited while starting; see $LOG"
+        exit 1
+    fi
+    sleep 0.2
+    tries=$((tries + 1))
+done
+
+notify "Karen started but port $PORT never answered; see $LOG"
+exit 1
